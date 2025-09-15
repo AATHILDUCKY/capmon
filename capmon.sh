@@ -1,36 +1,36 @@
 #!/usr/bin/env bash
-# capmon.sh — Weekly capacity monitoring & reporting (fixed 7-day window)
+# cpmon.sh — Weekly capacity monitoring & reporting (fixed 7-day window)
 #   - Collects CPU used %, Memory used %, and Network bandwidth (B/s) every run
-#   - Keeps only the most recent 2016 samples (5-min cadence for 7 days)
+#   - Keeps only the most recent 10080 samples (1-min cadence for 7 days)
 #   - Reports weekly averages (over all retained samples)
 #   - Shows current disk used %
 #   - Exports text or CSV
 #
 # Usage examples:
-#   ./capmon.sh install               # add cron (every 5 min) for current user
-#   ./capmon.sh collect               # one-off collect (cron uses this)
-#   ./capmon.sh report                # weekly average over retained samples
-#   ./capmon.sh report --format csv --out ./capmon_week.csv
-#   ./capmon.sh --help
+#   ./cpmon.sh install               # add cron (every 1 min) for current user
+#   ./cpmon.sh collect               # one-off collect (cron uses this)
+#   ./cpmon.sh report                # weekly average over retained samples
+#   ./cpmon.sh report --format csv --out ./cpmon_week.csv
+#   ./cpmon.sh --help
 #
-# Recommend: symlink to /usr/local/bin/capmon for convenience
-#   sudo cp capmon.sh /usr/local/bin/capmon && sudo chmod +x /usr/local/bin/capmon
-#   Then: capmon --help
+# Recommend: symlink to /usr/local/bin/cpmon for convenience
+#   sudo cp cpmon.sh /usr/local/bin/cpmon && sudo chmod +x /usr/local/bin/cpmon
+#   Then: cpmon --help
 
 set -euo pipefail
 
-VERSION="1.1.0"
+VERSION="1.2.0"
 
 # ------------- Configuration (can be overridden via env) -----------------
-: "${CAPMON_SAMPLE_SECONDS:=1}"              # seconds for point-in-time deltas
-: "${CAPMON_RETENTION_COUNT:=2016}"          # keep exactly last 2016 samples (7 days @ 5 min)
-: "${CAPMON_DATA_DIR:=}"                     # auto-chosen if empty
-: "${CAPMON_LOG_BASENAME:=capmon.log}"       # CSV log filename
+: "${CPMON_SAMPLE_SECONDS:=1}"               # seconds for point-in-time deltas
+: "${CPMON_RETENTION_COUNT:=10080}"          # keep exactly last 10080 samples (7 days @ 1 min)
+: "${CPMON_DATA_DIR:=}"                      # auto-chosen if empty
+: "${CPMON_LOG_BASENAME:=cpmon.log}"         # CSV log filename
 # ------------------------------------------------------------------------
 
 # --- utilities ---
 die() { echo "Error: $*" >&2; exit 1; }
-info() { echo "[capmon] $*" >&2; }
+info() { echo "[cpmon] $*" >&2; }
 
 script_abs_path() {
   local s="${BASH_SOURCE[0]}"
@@ -46,20 +46,20 @@ script_abs_path() {
 }
 
 pick_data_dir() {
-  if [[ -n "${CAPMON_DATA_DIR}" ]]; then
-    echo "$CAPMON_DATA_DIR"
+  if [[ -n "${CPMON_DATA_DIR}" ]]; then
+    echo "$CPMON_DATA_DIR"
     return
   fi
   # Prefer system dir if writable, else per-user dir
   if [[ -w /var/lib ]]; then
-    echo "/var/lib/capmon"
+    echo "/var/lib/cpmon"
   else
-    echo "${XDG_DATA_HOME:-$HOME/.local/share}/capmon"
+    echo "${XDG_DATA_HOME:-$HOME/.local/share}/cpmon"
   fi
 }
 
 DATA_DIR="$(pick_data_dir)"
-LOG_FILE="$DATA_DIR/$CAPMON_LOG_BASENAME"
+LOG_FILE="$DATA_DIR/$CPMON_LOG_BASENAME"
 SCRIPT_PATH="$(script_abs_path)"
 
 require_cmds() {
@@ -87,7 +87,7 @@ fmt2() { awk 'BEGIN{printf "%.2f\n", '"$1"'}'; }
 
 # --- collectors (Linux-only; tested on procfs layouts) ---
 
-# CPU used % over CAPMON_SAMPLE_SECONDS window
+# CPU used % over CPMON_SAMPLE_SECONDS window
 cpu_used_pct() {
   # Read /proc/stat twice and compute delta
   local a b c d e f g h i j
@@ -95,7 +95,7 @@ cpu_used_pct() {
   local idle1=$((d + e))
   local non1=$((a + b + c + f + g + h))
   local tot1=$((idle1 + non1))
-  sleep "$CAPMON_SAMPLE_SECONDS"
+  sleep "$CPMON_SAMPLE_SECONDS"
   read -r _ a b c d e f g h i j < /proc/stat
   local idle2=$((d + e))
   local non2=$((a + b + c + f + g + h))
@@ -127,13 +127,13 @@ net_total_bytes() {
   } END{printf "%.0f\n", sum+0}' /proc/net/dev
 }
 
-# Network bandwidth (Bytes/sec) over CAPMON_SAMPLE_SECONDS
+# Network bandwidth (Bytes/sec) over CPMON_SAMPLE_SECONDS
 net_bandwidth_bps() {
   local b1 b2 dt
   b1=$(net_total_bytes)
-  sleep "$CAPMON_SAMPLE_SECONDS"
+  sleep "$CPMON_SAMPLE_SECONDS"
   b2=$(net_total_bytes)
-  dt=$CAPMON_SAMPLE_SECONDS
+  dt=$CPMON_SAMPLE_SECONDS
   if (( dt <= 0 )); then echo "0"; return; fi
   awk 'BEGIN{printf "%.2f", ('"$b2"'-'"$b1"')/'"$dt"' }'
 }
@@ -145,13 +145,13 @@ disk_used_pct_now() {
 
 write_header_if_needed() {
   if [[ ! -s "$LOG_FILE" ]]; then
-    echo "# capmon log (epoch,iso8601,cpu_used_pct,mem_used_pct,net_bytes_per_sec)" >> "$LOG_FILE"
+    echo "# cpmon log (epoch,iso8601,cpu_used_pct,mem_used_pct,net_bytes_per_sec)" >> "$LOG_FILE"
   fi
 }
 
-# Keep only the most recent CAPMON_RETENTION_COUNT data rows (plus header)
+# Keep only the most recent CPMON_RETENTION_COUNT data rows (plus header)
 prune_old() {
-  local max="${CAPMON_RETENTION_COUNT}"
+  local max="${CPMON_RETENTION_COUNT}"
   # Count data lines (those starting with a digit)
   local data_count
   data_count=$(grep -c '^[0-9]' "$LOG_FILE" || true)
@@ -190,7 +190,7 @@ calc_weekly_averages() {
     return
   fi
 
-  # Use all retained samples (<= 2016). Also capture first & last epochs for the window.
+  # Use all retained samples (<= 10080). Also capture first & last epochs for the window.
   awk -F, '
     /^[0-9]/ {
       if (first=="") first=$1;
@@ -217,7 +217,7 @@ report() {
 
   local out; out="$(calc_weekly_averages)"
   if [[ "$out" == "NO_DATA" ]]; then
-    die "No data yet. Run 'capmon collect' (or wait for cron) to gather samples."
+    die "No data yet. Run 'cpmon collect' (or wait for cron) to gather samples."
   fi
   if [[ "$out" == "NONE" ]]; then
     die "No samples in the retained window."
@@ -238,9 +238,9 @@ report() {
 
   if [[ "$fmt" == "text" ]]; then
     {
-      echo "=== capmon report (weekly window, up to 2016 samples) ==="
+      echo "=== cpmon report (weekly window, up to ${CPMON_RETENTION_COUNT} samples) ==="
       echo "Window:           $start_iso  →  $end_iso"
-      echo "Samples:          $count (of max ${CAPMON_RETENTION_COUNT})"
+      echo "Samples:          $count (of max ${CPMON_RETENTION_COUNT})"
       printf "Average CPU used:          %s%%\n" "$(fmt2 "$avg_cpu")"
       printf "Average Memory used:       %s%%\n" "$(fmt2 "$avg_mem")"
       printf "Average Network bandwidth: %s Mbps\n" "$avg_net_mbps"
@@ -262,7 +262,8 @@ install_cron() {
   require_cmds
   ensure_data_dir
   write_header_if_needed
-  local cron_line="*/5 * * * * PATH=/usr/sbin:/usr/bin:/sbin:/bin CAPMON_DATA_DIR=\"$DATA_DIR\" CAPMON_SAMPLE_SECONDS=\"$CAPMON_SAMPLE_SECONDS\" CAPMON_RETENTION_COUNT=\"$CAPMON_RETENTION_COUNT\" \"$SCRIPT_PATH\" collect >> \"$DATA_DIR/cron.log\" 2>&1"
+  # run every minute
+  local cron_line="* * * * * PATH=/usr/sbin:/usr/bin:/sbin:/bin CPMON_DATA_DIR=\"$DATA_DIR\" CPMON_SAMPLE_SECONDS=\"$CPMON_SAMPLE_SECONDS\" CPMON_RETENTION_COUNT=\"$CPMON_RETENTION_COUNT\" \"$SCRIPT_PATH\" collect >> \"$DATA_DIR/cron.log\" 2>&1"
   # Remove any existing line for this script, then add fresh
   local tmp
   tmp="$(mktemp)"
@@ -270,7 +271,7 @@ install_cron() {
   echo "$cron_line" >> "$tmp"
   crontab "$tmp"
   rm -f "$tmp"
-  info "Cron installed: every 5 min -> collect (log: $DATA_DIR/cron.log)"
+  info "Cron installed: every 1 min -> collect (log: $DATA_DIR/cron.log)"
   info "Data dir: $DATA_DIR"
 }
 
@@ -280,35 +281,35 @@ uninstall_cron() {
   crontab -l 2>/dev/null | sed "\|$SCRIPT_PATH collect|d" > "$tmp" || true
   crontab "$tmp"
   rm -f "$tmp"
-  info "Cron entries for capmon removed (if any)."
+  info "Cron entries for cpmon removed (if any)."
 }
 
 print_help() {
   cat <<EOF
-capmon v$VERSION — Capacity monitoring (weekly)
+cpmon v$VERSION — Capacity monitoring (weekly)
 
 USAGE:
-  capmon install
-      Set up a cron job (every 5 minutes) for the current user.
-      Samples CPU used %, Memory used %, and Network bandwidth; keeps only the last 2016 samples.
+  cpmon install
+      Set up a cron job (every 1 minute) for the current user.
+      Samples CPU used %, Memory used %, and Network bandwidth; keeps only the last 10080 samples.
 
-  capmon uninstall
-      Remove any existing cron entries created by 'capmon install'.
+  cpmon uninstall
+      Remove any existing cron entries created by 'cpmon install'.
 
-  capmon collect
-      Take one sample now and append to the datastore (also trims to 2016 samples automatically).
+  cpmon collect
+      Take one sample now and append to the datastore (also trims to 10080 samples automatically).
 
-  capmon report [--format text|csv] [--out PATH]
+  cpmon report [--format text|csv] [--out PATH]
       Show weekly (retained) averages for CPU used %, Memory used %, Network bandwidth, and current Disk used %.
 
 EXAMPLES:
-  capmon report
-  capmon report --format csv --out ./capmon_week.csv
+  cpmon report
+  cpmon report --format csv --out ./cpmon_week.csv
 
 ENV OVERRIDES:
-  CAPMON_SAMPLE_SECONDS   (default: 1)      # sampling window for CPU/Net deltas
-  CAPMON_RETENTION_COUNT  (default: 2016)   # number of samples to retain (weekly @ 5 min)
-  CAPMON_DATA_DIR         (default: /var/lib/capmon or ~/.local/share/capmon)
+  CPMON_SAMPLE_SECONDS   (default: 1)        # sampling window for CPU/Net deltas
+  CPMON_RETENTION_COUNT  (default: 10080)    # number of samples to retain (weekly @ 1 min)
+  CPMON_DATA_DIR         (default: /var/lib/cpmon or ~/.local/share/cpmon)
 
 FILES:
   Data dir:    $DATA_DIR
@@ -318,7 +319,7 @@ FILES:
 NOTES:
   * Network bandwidth is reported as Mbps (decimal). Raw samples are stored as bytes/sec.
   * Disk used % is the current usage of the root filesystem (/).
-  * If you change the sampling cadence, update CAPMON_RETENTION_COUNT accordingly.
+  * If you change the sampling cadence, update CPMON_RETENTION_COUNT accordingly.
 EOF
 }
 
